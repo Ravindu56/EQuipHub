@@ -47,7 +47,8 @@ public class SecurityConfig {
             // Authorization rules (paths WITHOUT /api/v1 prefix)
             .authorizeHttpRequests(auth -> auth
                 // ── Authenticated auth endpoints FIRST (before /auth/** wildcard) ──
-                .requestMatchers("/auth/me", "/auth/refresh", "/auth/logout")
+                // /auth/refresh is public: it validates the (possibly expired) token itself
+                .requestMatchers("/auth/me", "/auth/logout")
                     .authenticated()
 
                 // ── Public endpoints - NO AUTHENTICATION REQUIRED ──

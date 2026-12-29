@@ -29,6 +29,7 @@ public class PenaltyService {
     private final PenaltyAppealRepository appealRepository;
     private final RequestRepository requestRepository;
     private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     // ── Threshold constants ──────────────────────────────────
     private static final int YELLOW_THRESHOLD = 10;
@@ -45,14 +46,16 @@ public class PenaltyService {
         User student = userRepository.findById(dto.getStudentId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", dto.getStudentId()));
 
+        if (!request.getStudent().getUserId().equals(student.getUserId())) {
+            throw new BadRequestException("The penalty must be for the student who made the request");
+        }
         if (penaltyRepository.existsByRequestRequestIdAndPenaltyType(
                 dto.getRequestId(), dto.getPenaltyType())) {
             throw new BadRequestException(
                     "A " + dto.getPenaltyType() + " penalty already exists for this request");
         }
 
-        int currentPoints = penaltyRepository.sumPointsByStudentAndStatus(
-                dto.getStudentId(), PenaltyStatus.APPROVED);
+        int currentPoints = penaltyRepository.sumActivePoints(dto.getStudentId());
         int newTotal = currentPoints + dto.getPoints();
         String level = calculateLevel(newTotal);
 
@@ -86,8 +89,7 @@ public class PenaltyService {
             throw new BadRequestException("Penalty is not in PENDING state");
         }
 
-        int currentApproved = penaltyRepository.sumPointsByStudentAndStatus(
-                penalty.getStudent().getUserId(), PenaltyStatus.APPROVED);
+        int currentApproved = penaltyRepository.sumActivePoints(penalty.getStudent().getUserId());
         int newTotal = currentApproved + penalty.getPoints();
 
         penalty.setStatus(PenaltyStatus.APPROVED);
@@ -97,6 +99,7 @@ public class PenaltyService {
         penalty.setStatusLevel(calculateLevel(newTotal));
         penaltyRepository.save(penalty);
 
+        notificationService.notifyPenaltyIssued(penalty);
         log.info("[PENALTY] Approved penalty {} — student total now {} points ({})",
                 penaltyId, newTotal, penalty.getStatusLevel());
 
@@ -108,6 +111,13 @@ public class PenaltyService {
     // ═══════════════════════════════════════════════════════════
     public PenaltyResponseDTO waivePenalty(Integer penaltyId, UUID waivedById, String reason) {
         Penalty penalty = findPenaltyOrThrow(penaltyId);
+
+        if (penalty.getStatus() == PenaltyStatus.APPEALED) {
+            throw new BadRequestException("This penalty is under appeal; decide the appeal instead");
+        }
+        if (penalty.getStatus() == PenaltyStatus.WAIVED) {
+            throw new BadRequestException("Penalty is already waived");
+        }
 
         penalty.setStatus(PenaltyStatus.WAIVED);
         penalty.setApprovedById(waivedById);
@@ -136,8 +146,7 @@ public class PenaltyService {
         User student = userRepository.findById(studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", studentId));
 
-        int activePoints = penaltyRepository.sumPointsByStudentAndStatus(
-                studentId, PenaltyStatus.APPROVED);
+        int activePoints = penaltyRepository.sumActivePoints(studentId);
         List<Penalty> all = penaltyRepository.findByStudentUserIdOrderByCreatedAtDesc(studentId);
 
         long pending  = all.stream().filter(p -> p.getStatus() == PenaltyStatus.PENDING).count();
@@ -194,6 +203,11 @@ public class PenaltyService {
         }
         if (Boolean.TRUE.equals(penalty.getAppealed())) {
             throw new BadRequestException("This penalty has already been appealed");
+        }
+        if (penalty.getApprovedAt() != null
+                && penalty.getApprovedAt().plusDays(APPEAL_DEADLINE_DAYS).isBefore(LocalDateTime.now())) {
+            throw new BadRequestException(
+                    "Penalties can only be appealed within " + APPEAL_DEADLINE_DAYS + " days");
         }
 
         PenaltyAppeal appeal = PenaltyAppeal.builder()
@@ -258,13 +272,8 @@ public class PenaltyService {
             }
         }
 
-        // Recalculate total
-        int newTotal = penaltyRepository.sumPointsByStudentAndStatus(
-                penalty.getStudent().getUserId(), PenaltyStatus.APPROVED);
-        if (penalty.getStatus() == PenaltyStatus.APPROVED
-                || penalty.getStatus() == PenaltyStatus.REDUCED) {
-            newTotal += penalty.getPoints(); // include this one
-        }
+        // Recalculate total. The query flushes first, so it already sees this penalty's new state.
+        int newTotal = penaltyRepository.sumActivePoints(penalty.getStudent().getUserId());
         appeal.setNewTotalPoints(newTotal);
         penalty.setTotalPointsAfter(newTotal);
         penalty.setStatusLevel(calculateLevel(newTotal));
@@ -272,6 +281,7 @@ public class PenaltyService {
         appealRepository.save(appeal);
         penaltyRepository.save(penalty);
 
+        notificationService.notifyAppealDecision(appeal);
         log.info("[APPEAL] Penalty {} appeal decided: {} by {}",
                 penaltyId, dto.getDecision(), decidedById);
         return mapToResponse(penalty);
@@ -290,8 +300,7 @@ public class PenaltyService {
     // ═══════════════════════════════════════════════════════════
     @Transactional(readOnly = true)
     public boolean canStudentBorrow(UUID studentId) {
-        int points = penaltyRepository.sumPointsByStudentAndStatus(
-                studentId, PenaltyStatus.APPROVED);
+        int points = penaltyRepository.sumActivePoints(studentId);
         return points < RED_THRESHOLD;
     }
 

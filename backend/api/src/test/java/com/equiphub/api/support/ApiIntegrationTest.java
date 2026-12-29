@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 public abstract class ApiIntegrationTest {
 
-    protected static final String PASSWORD = "Passw0rd!";
+    protected static final String PASSWORD = newPassword();
     private static final String CONTEXT = "/api/v1";
     /** Hashed once: BCrypt at production strength takes ~0.25 s per call. */
     private static String passwordHash;
@@ -98,6 +98,11 @@ public abstract class ApiIntegrationTest {
 
     protected static String unique() {
         return UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /** Random, so that the code holds no password. Meets the rules for new passwords. */
+    protected static String newPassword() {
+        return "Aa1#" + unique();
     }
 
     protected Department department() {

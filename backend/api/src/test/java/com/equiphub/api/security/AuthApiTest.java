@@ -33,6 +33,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class AuthApiTest extends ApiIntegrationTest {
 
+    private static final String NEW_PASSWORD = newPassword();
+
     @Autowired private JwtConfig jwtConfig;
 
     /** The user's token, re-signed as if they logged in {@code sessionAge} ago and it expired a second ago. */
@@ -269,9 +271,9 @@ class AuthApiTest extends ApiIntegrationTest {
         String token = emailedResetToken(user);
 
         reset(token, "tooweak").andExpect(status().isBadRequest());
-        reset(token, "Brand#New1").andExpect(status().isOk());
+        reset(token, NEW_PASSWORD).andExpect(status().isOk());
 
-        post(null, "/auth/login", Map.of("email", user.getEmail(), "password", "Brand#New1")).andExpect(status().isOk());
+        post(null, "/auth/login", Map.of("email", user.getEmail(), "password", NEW_PASSWORD)).andExpect(status().isOk());
         callWithToken(oldSession, HttpMethod.GET, "/auth/me", null).andExpect(status().isUnauthorized());
         reset(token, "Another#1a").andExpect(status().isBadRequest());
     }
@@ -280,7 +282,7 @@ class AuthApiTest extends ApiIntegrationTest {
     void resettingThePasswordAlsoVerifiesTheEmail() throws Exception {
         User user = unverified();
 
-        reset(emailedResetToken(user), "Brand#New1").andExpect(status().isOk());
+        reset(emailedResetToken(user), NEW_PASSWORD).andExpect(status().isOk());
 
         assertThat(users.findById(user.getUserId()).orElseThrow().getEmailVerified()).isTrue();
     }
@@ -289,7 +291,7 @@ class AuthApiTest extends ApiIntegrationTest {
     void sessionTokensAndResetTokensAreNotInterchangeable() throws Exception {
         User user = user(STUDENT, department());
 
-        reset(token(user), "Brand#New1").andExpect(status().isBadRequest());
+        reset(token(user), NEW_PASSWORD).andExpect(status().isBadRequest());
         callWithToken(emailedResetToken(user), HttpMethod.GET, "/auth/me", null).andExpect(status().isUnauthorized());
     }
 

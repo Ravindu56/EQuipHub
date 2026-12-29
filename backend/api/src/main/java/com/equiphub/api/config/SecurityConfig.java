@@ -1,5 +1,7 @@
 package com.equiphub.api.config;
 
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import com.equiphub.api.security.jwt.JwtAuthenticationEntryPoint;
 import com.equiphub.api.security.jwt.JwtAuthenticationFilter;
 import lombok.RequiredArgsConstructor;
@@ -36,10 +38,11 @@ public class SecurityConfig {
     private final UserDetailsService userDetailsService;
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            CorsConfigurationSource corsConfigurationSource) throws Exception {
         http
             .csrf(AbstractHttpConfigurer::disable)
-            .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .exceptionHandling(exception -> exception
             .authenticationEntryPoint(jwtAuthenticationEntryPoint))
             .sessionManagement(session -> session
@@ -47,7 +50,8 @@ public class SecurityConfig {
             // Authorization rules (paths WITHOUT /api/v1 prefix)
             .authorizeHttpRequests(auth -> auth
                 // ── Authenticated auth endpoints FIRST (before /auth/** wildcard) ──
-                .requestMatchers("/auth/me", "/auth/refresh", "/auth/logout")
+                // /auth/refresh is public: it validates the (possibly expired) token itself
+                .requestMatchers("/auth/me", "/auth/logout")
                     .authenticated()
 
                 // ── Public endpoints - NO AUTHENTICATION REQUIRED ──
@@ -130,18 +134,15 @@ public class SecurityConfig {
     }
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource corsConfigurationSource(
+            @Value("${cors.allowed-origins}") List<String> allowedOrigins) {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.asList(
-            "http://localhost:3000",
-            "http://localhost:5173",
-            "http://127.0.0.1:3000",
-            "http://127.0.0.1:5173"
-        ));
+        configuration.setAllowedOrigins(allowedOrigins);
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(Arrays.asList("*"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
+        configuration.validateAllowCredentials(); // "*" is not allowed here: fail at startup, not on every request
         
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
